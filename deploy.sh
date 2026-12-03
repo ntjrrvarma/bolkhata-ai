@@ -6,11 +6,11 @@
 
 set -euo pipefail
 
-PROJECT_ID="${GOOGLE_CLOUD_PROJECT:-$(gcloud config get-value project 2>/dev/null)}"
+PROJECT_ID="${GOOGLE_CLOUD_PROJECT:-bolkhata-ai-live}"
 SERVICE_NAME="${SERVICE_NAME:-bolkhata-ai}"
 REGION="asia-south1"
 VERTEX_LOCATION="${GOOGLE_CLOUD_LOCATION:-us-central1}"
-GEMINI_MODEL="${GEMINI_LIVE_MODEL:-gemini-2.0-flash-live-preview-04-09}"
+GEMINI_MODEL="${GEMINI_LIVE_MODEL:-gemini-live-2.5-flash-native-audio}"
 USE_MOCK="${USE_MOCK_DB:-false}"
 
 if [[ -z "${PROJECT_ID}" ]]; then

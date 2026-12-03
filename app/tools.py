@@ -55,7 +55,7 @@ def get_customer_balance(customer_name: str) -> dict[str, Any]:
         "last_tx_at": customer.get("last_tx_at"),
         "recent_transactions": cust_tx,
         "message": (
-            f"{customer['name']} ka current khata balance ₹{float(customer.get('balance', 0.0)):.0f} baki hai."
+            f"{customer['name']} has a current khata balance of ₹{float(customer.get('balance', 0.0)):.0f} due."
         ),
     }
 
@@ -148,15 +148,15 @@ def record_khata_entry(
     }
     db.set_doc("transactions", tx_id, tx_record)
 
-    action_hi = "udhaar likh diya" if normalized_type == "credit" else "jama kar liya"
+    action_label = "credit (udhaar)" if normalized_type == "credit" else "payment (jama)"
     return {
         "status": "recorded",
         "transaction": tx_record,
         "previous_balance": previous_balance,
         "new_balance": new_balance,
         "message": (
-            f"{customer['name']} ke khate mein ₹{amount:.0f} ({items}) {action_hi}. "
-            f"Ab total balance ₹{new_balance:.0f} hai."
+            f"Recorded ₹{amount:.0f} {action_label} for {customer['name']} ({items}). "
+            f"New balance: ₹{new_balance:.0f}."
         ),
     }
 
@@ -200,8 +200,8 @@ def get_daily_summary() -> dict[str, Any]:
         "reminders_paid": len(paid_reminders),
         "recovered_via_reminders": round(recovered_via_reminders, 2),
         "message": (
-            f"Aaj tak kul udhaar ₹{total_credit:.0f}, vasooli ₹{total_payment:.0f}, "
-            f"aur market mein baki udhaar ₹{total_outstanding:.0f} hai."
+            f"Total credit given: ₹{total_credit:.0f}, payments collected: ₹{total_payment:.0f}, "
+            f"net outstanding dues: ₹{total_outstanding:.0f}."
         ),
     }
 
@@ -258,7 +258,7 @@ def update_stock(item_name: str, delta: float) -> dict[str, Any]:
         "reorder_level": reorder_level,
         "is_low_stock": is_low_stock,
         "message": (
-            f"{item['item_name']} ka stock update ho gaya: ab {new_qty:g} {item.get('unit', 'units')} bacha hai."
+            f"Updated {item['item_name']} stock to {new_qty:g} {item.get('unit', 'units')}."
             + (" (Low stock alert!)" if is_low_stock else "")
         ),
     }
@@ -287,10 +287,32 @@ def get_low_stock_items() -> dict[str, Any]:
         "low_stock_count": len(low_items),
         "items": low_items,
         "message": (
-            f"{len(low_items)} items low stock mein hain: {names_summary}."
+            f"{len(low_items)} items are low on stock: {names_summary}."
             if low_items
-            else "Sabhi items ka stock barabar hai, koi low stock nahi hai."
+            else "All items are stocked above their reorder threshold."
         ),
+    }
+
+
+def get_all_inventory() -> dict[str, Any]:
+    """List all kirana inventory items in the store along with their current quantities and reorder status.
+
+    Returns:
+        A dict with the total item count and list of all store inventory items.
+    """
+    db = get_db()
+    all_items = sorted(
+        db.list_docs("inventory"),
+        key=lambda x: x.get("item_name", ""),
+    )
+    summary = ", ".join(
+        f"{i['item_name']} ({i['quantity']:g} {i.get('unit', '')})" for i in all_items
+    )
+    return {
+        "status": "ok",
+        "item_count": len(all_items),
+        "items": all_items,
+        "message": f"Store inventory ({len(all_items)} items): {summary}.",
     }
 
 
@@ -326,9 +348,9 @@ def list_overdue_customers(min_amount: float = 1000.0) -> dict[str, Any]:
         "total_overdue_amount": round(total_overdue, 2),
         "customers": overdue,
         "message": (
-            f"₹{min_amount:.0f} se upar {len(overdue)} grahak hain: {summary}."
+            f"{len(overdue)} overdue customers above ₹{min_amount:.0f}: {summary}."
             if overdue
-            else f"₹{min_amount:.0f} se upar kisi ka udhaar baki nahi hai."
+            else f"No customers have overdue balances above ₹{min_amount:.0f}."
         ),
     }
 
@@ -338,10 +360,40 @@ def _build_reminder_text(customer_name: str, amount: float, language: str) -> st
     store = config.STORE_NAME
     upi = config.STORE_UPI_ID
 
+    if lang == "tamil":
+        return (
+            f"வணக்கம் {customer_name} அவர்களே, {store} கடையில் உங்கள் கணக்கில் ₹{amount:.0f} பாக்கி உள்ளது. "
+            f"தயவுசெய்து UPI ({upi}) வழியாக அல்லது கடையில் செலுத்தவும். நன்றி!"
+        )
+    if lang == "tanglish":
+        return (
+            f"Vanakkam {customer_name} avargale, {store} kadai la unga khata balance ₹{amount:.0f} baaki irukku. "
+            f"Please UPI ({upi}) vazhiya illa kadai la pay pannidunga. Nandri!"
+        )
     if lang == "hindi":
         return (
             f"नमस्ते {customer_name} जी, {store} में आपका ₹{amount:.0f} का खाता बकाया है। "
             f"कृपया UPI ({upi}) या दुकान पर भुगतान करें। धन्यवाद!"
+        )
+    if lang == "telugu":
+        return (
+            f"నమస్కారం {customer_name} గారు, {store} లో మీ ఖాతా బ్యాలెన్స్ ₹{amount:.0f} బాకీ ఉంది. "
+            f"దయచేసి UPI ({upi}) ద్వారా చెల్లించండి. ధన్యవాదాలు!"
+        )
+    if lang == "kannada":
+        return (
+            f"ನಮಸ್ಕಾರ {customer_name} ಅವರೇ, {store} ನಲ್ಲಿ ನಿಮ್ಮ ಖಾತೆ ಬಾಕಿ ₹{amount:.0f} ಇದೆ. "
+            f"ದಯವಿಟ್ಟು UPI ({upi}) ಮೂಲಕ ಪಾವತಿಸಿ. ಧನ್ಯವಾದಗಳು!"
+        )
+    if lang == "malayalam":
+        return (
+            f"നമസ്കാരം {customer_name}, {store}-ൽ നിങ്ങളുടെ ₹{amount:.0f} ബാക്കി ഉണ്ട്. "
+            f"ദയവായി UPI ({upi}) വഴി അടയ്ക്കുക. നന്ദി!"
+        )
+    if lang == "marathi":
+        return (
+            f"नमस्कार {customer_name} जी, {store} मध्ये तुमचे ₹{amount:.0f} खाते बाकी आहे. "
+            f"कृपया UPI ({upi}) द्वारे पेमेंट करा. धन्यवाद!"
         )
     if lang == "english":
         return (
@@ -364,7 +416,8 @@ def send_payment_reminder(
 
     Args:
         customer_name: Name of the customer to remind.
-        language: Language of the reminder message ("hinglish", "hindi", or "english").
+        language: Language of the reminder message ("tamil", "tanglish", "hinglish", "hindi",
+            "english", "telugu", "kannada", "malayalam", or "marathi").
 
     Returns:
         A dict containing reminder_id, message text, delivery channel, WhatsApp link, and status.
@@ -435,7 +488,7 @@ def send_payment_reminder(
         "reminder": reminder_doc,
         "whatsapp_url": whatsapp_url,
         "message": (
-            f"{customer['name']} ko ₹{balance:.0f} ka WhatsApp payment reminder bhej diya gaya hai."
+            f"Sent ₹{balance:.0f} WhatsApp payment reminder to {customer['name']} ({language})."
         ),
     }
 
@@ -520,6 +573,6 @@ def mark_reminder_paid(reminder_id: str) -> dict[str, Any]:
             "total_recovered_rupees": round(total_recovered, 2),
         },
         "message": (
-            f"{customer_name} ka ₹{amount:.0f} reminder paid mark ho gaya aur khata balance update ho gaya!"
+            f"Marked {customer_name}'s ₹{amount:.0f} reminder as paid and updated khata balance."
         ),
     }

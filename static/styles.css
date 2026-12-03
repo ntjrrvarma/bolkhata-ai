@@ -401,6 +401,28 @@ body {
   letter-spacing: 0.04em;
 }
 
+.transcript-controls {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.lang-select {
+  background: rgba(15, 29, 51, 0.95);
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  color: #e2e8f0;
+  font-size: 0.68rem;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 6px;
+  outline: none;
+  cursor: pointer;
+}
+
+.lang-select:focus {
+  border-color: var(--teal-300);
+}
+
 .hitl-guard-tag {
   font-size: 0.66rem;
   font-weight: 700;

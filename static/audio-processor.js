@@ -1,11 +1,12 @@
 /**
  * BolKhata AI — AudioWorkletProcessor (`static/audio-processor.js`)
  *
- * Captures browser microphone Float32 audio at the native AudioContext sample rate
- * (e.g. 48kHz / 44.1kHz or 16kHz), downsamples to 16,000 Hz 16-bit signed mono PCM,
- * batches ~100ms chunks (1,600 samples = 3,200 bytes), and emits lightweight
- * RMS voice activity transitions (`speech_start` / `speech_end`) so the client
- * can measure end-of-speech -> first-audio-byte latency accurately.
+ * Captures clean 16kHz Float32 microphone audio (from a dedicated 16kHz AudioContext
+ * using the browser's native C++ Sinc resampler) with fallback linear interpolation
+ * if the OS forces another sample rate.
+ *
+ * Streams 100ms (1,600 samples = 3,200 bytes) 16-bit signed mono PCM frames.
+ * Emits lightweight VAD markers ONLY for UI latency timing (never cuts off Gemini's own neural VAD).
  */
 
 class BolKhataPCMProcessor extends AudioWorkletProcessor {
@@ -16,20 +17,15 @@ class BolKhataPCMProcessor extends AudioWorkletProcessor {
     this.pcmBuffer = new Int16Array(this.chunkSizeSamples);
     this.bufferIndex = 0;
 
-    // Lightweight Voice Activity Detection (VAD) state for latency timing
+    // Conservative VAD solely for latency timestamping (~600ms pause = end of utterance)
     this.isSpeaking = false;
-    this.silenceFrames = 0;
-    this.rmsThreshold = 0.015;
-    this.silenceFramesThreshold = 45; // ~120ms of silence after speech
+    this.silenceChunks = 0;
+    this.rmsThreshold = 0.02;
+    this.silenceChunksThreshold = 75; // ~600ms at 128 samples / 16kHz
   }
 
-  /**
-   * Downsample Float32Array from native sampleRate to 16kHz and convert to Int16.
-   */
-  _downsampleAndQueue(inputChannel) {
-    const ratio = sampleRate / this.targetSampleRate;
+  _processFrame(inputChannel) {
     let sumSq = 0;
-
     for (let i = 0; i < inputChannel.length; i++) {
       const s = inputChannel[i];
       sumSq += s * s;
@@ -37,39 +33,38 @@ class BolKhataPCMProcessor extends AudioWorkletProcessor {
     const rms = Math.sqrt(sumSq / (inputChannel.length || 1));
 
     if (rms > this.rmsThreshold) {
-      this.silenceFrames = 0;
+      this.silenceChunks = 0;
       if (!this.isSpeaking) {
         this.isSpeaking = true;
         this.port.postMessage({ type: "vad_speech_start", rms });
       }
     } else if (this.isSpeaking) {
-      this.silenceFrames++;
-      if (this.silenceFrames >= this.silenceFramesThreshold) {
+      this.silenceChunks++;
+      if (this.silenceChunks >= this.silenceChunksThreshold) {
         this.isSpeaking = false;
-        this.silenceFrames = 0;
+        this.silenceChunks = 0;
         this.port.postMessage({ type: "vad_speech_end" });
       }
     }
 
+    const ratio = sampleRate / this.targetSampleRate;
     if (Math.abs(ratio - 1.0) < 0.01) {
+      // Native 16kHz AudioContext path (zero aliasing)
       for (let i = 0; i < inputChannel.length; i++) {
         this._pushSample(inputChannel[i]);
       }
       return;
     }
 
+    // Fallback linear-interpolation downsampler if browser ignored 16kHz AudioContext hint
     const outputLength = Math.floor(inputChannel.length / ratio);
     for (let i = 0; i < outputLength; i++) {
-      const start = Math.floor(i * ratio);
-      const end = Math.min(Math.floor((i + 1) * ratio), inputChannel.length);
-      let acc = 0;
-      let count = 0;
-      for (let j = start; j < end; j++) {
-        acc += inputChannel[j];
-        count++;
-      }
-      const avgSample = count > 0 ? acc / count : inputChannel[start] || 0;
-      this._pushSample(avgSample);
+      const pos = i * ratio;
+      const idx = Math.floor(pos);
+      const frac = pos - idx;
+      const s0 = inputChannel[idx] || 0;
+      const s1 = inputChannel[Math.min(idx + 1, inputChannel.length - 1)] || s0;
+      this._pushSample(s0 + (s1 - s0) * frac);
     }
   }
 
@@ -94,7 +89,7 @@ class BolKhataPCMProcessor extends AudioWorkletProcessor {
   process(inputs) {
     const input = inputs[0];
     if (input && input.length > 0 && input[0].length > 0) {
-      this._downsampleAndQueue(input[0]);
+      this._processFrame(input[0]);
     }
     return true;
   }

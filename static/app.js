@@ -21,13 +21,15 @@
   let ws = null;
   let isMicActive = false;
 
-  // Web Audio Capture & Playback State
-  let audioCtx = null;
+  // Web Audio Capture (16kHz native Sinc resampler) & Playback (24kHz) State
+  let captureCtx = null;
+  let playbackCtx = null;
   let mediaStream = null;
   let workletNode = null;
   let sourceNode = null;
   let activePlaybackSources = [];
   let nextPlayTime = 0;
+  const GEMINI_INPUT_SAMPLE_RATE = 16000;
   const GEMINI_OUTPUT_SAMPLE_RATE = 24000;
 
   // Dashboard snapshot for diffing customer balances & flashing rows
@@ -58,6 +60,7 @@
 
   const transcriptFeed = document.getElementById("transcriptFeed");
   const transcriptEmpty = document.getElementById("transcriptEmpty");
+  const languageSelect = document.getElementById("languageSelect");
 
   const resetSessionBtn = document.getElementById("resetSessionBtn");
   const benchmarkDisplay = document.getElementById("benchmarkDisplay");
@@ -151,7 +154,8 @@
   let currentPartialRole = null;
 
   function appendTranscriptMessage(role, author, text, isPartial = false) {
-    if (!text || !text.trim()) return;
+    const cleaned = String(text || "").replace(/\{\}/g, "").trim();
+    if (!cleaned) return;
     if (transcriptEmpty) {
       transcriptEmpty.style.display = "none";
     }
@@ -163,7 +167,11 @@
     if (currentPartialBubble && currentPartialRole === role) {
       const bodyEl = currentPartialBubble.querySelector(".msg-text");
       if (bodyEl) {
-        bodyEl.textContent = text;
+        if (isPartial) {
+          bodyEl.textContent += text.replace(/\{\}/g, "");
+        } else {
+          bodyEl.textContent = cleaned;
+        }
       }
       if (!isPartial) {
         currentPartialBubble = null;
@@ -181,7 +189,7 @@
       <div class="msg-meta">
         <span class="msg-agent-badge">${escapeHtml(badgeLabel)}</span>
       </div>
-      <div class="msg-text">${escapeHtml(text)}</div>
+      <div class="msg-text">${escapeHtml(cleaned)}</div>
     `;
 
     transcriptFeed.appendChild(bubble);
@@ -197,16 +205,15 @@
   }
 
   function appendToolTrace(author, toolName, payload, isResult = false) {
-    if (transcriptEmpty) {
-      transcriptEmpty.style.display = "none";
-    }
-
-    // Route pill based on tool name or author
-    if (
+    // Always light up the active ADK sub-agent pill in the top header strip
+    if (toolName === "transfer_to_agent" && payload && payload.agent_name) {
+      highlightActiveAgent(payload.agent_name);
+      return; // Top ADK Router pill already shows active sub-agent; keep chat feed clean
+    } else if (
       ["get_customer_balance", "record_khata_entry", "get_daily_summary"].includes(toolName)
     ) {
       highlightActiveAgent("khata_agent");
-    } else if (["update_stock", "get_low_stock_items"].includes(toolName)) {
+    } else if (["update_stock", "get_low_stock_items", "get_all_inventory"].includes(toolName)) {
       highlightActiveAgent("inventory_agent");
     } else if (
       ["list_overdue_customers", "send_payment_reminder", "mark_reminder_paid"].includes(toolName)
@@ -216,23 +223,32 @@
       highlightActiveAgent(author);
     }
 
+    // Only display compact audit pills in the transcript for state-changing mutations (not noisy read-only calls)
+    const MUTATION_TOOLS = new Set([
+      "record_khata_entry",
+      "update_stock",
+      "send_payment_reminder",
+      "mark_reminder_paid",
+    ]);
+    if (!isResult || !MUTATION_TOOLS.has(toolName)) {
+      return;
+    }
+
+    if (transcriptEmpty) {
+      transcriptEmpty.style.display = "none";
+    }
+
     const traceEl = document.createElement("div");
     traceEl.className = "tool-trace-item";
 
     const isConfirmedLedgerCommit =
-      isResult &&
-      toolName === "record_khata_entry" &&
-      payload &&
-      payload.status === "recorded";
+      toolName === "record_khata_entry" && payload && payload.status === "recorded";
 
     const confirmedPillHtml = isConfirmedLedgerCommit
       ? `<span class="confirmed-voice-pill">✓ Confirmed via Voice</span>`
       : "";
 
-    const summaryText =
-      isResult && payload && payload.message
-        ? payload.message
-        : `${isResult ? "Result" : "Calling"} ${toolName}()`;
+    const summaryText = (payload && payload.message) || `${toolName} completed`;
 
     traceEl.innerHTML = `
       <span><strong>[${escapeHtml(friendlyAgentLabel(author))}]</strong> ${escapeHtml(summaryText)}</span>
@@ -421,17 +437,29 @@
   }
 
   // ==========================================================================
-  // PCM AUDIO PLAYBACK & INSTANT BARGE-IN BUFFER CLEARING
+  // PCM AUDIO PLAYBACK (24kHz) & CAPTURE (16kHz) WITH INSTANT BARGE-IN
   // ==========================================================================
-  function ensureAudioContext() {
-    if (!audioCtx) {
+  function ensurePlaybackContext() {
+    if (!playbackCtx) {
       const AudioContextClass = window.AudioContext || window.webkitAudioContext;
-      audioCtx = new AudioContextClass();
+      playbackCtx = new AudioContextClass({ sampleRate: GEMINI_OUTPUT_SAMPLE_RATE });
     }
-    if (audioCtx.state === "suspended") {
-      audioCtx.resume();
+    if (playbackCtx.state === "suspended") {
+      playbackCtx.resume();
     }
-    return audioCtx;
+    return playbackCtx;
+  }
+
+  function ensureCaptureContext() {
+    if (!captureCtx) {
+      const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+      // Dedicated 16kHz context leverages Chrome's native C++ Sinc anti-aliasing resampler
+      captureCtx = new AudioContextClass({ sampleRate: GEMINI_INPUT_SAMPLE_RATE });
+    }
+    if (captureCtx.state === "suspended") {
+      captureCtx.resume();
+    }
+    return captureCtx;
   }
 
   function clearAudioPlaybackQueue() {
@@ -444,13 +472,13 @@
       }
     });
     activePlaybackSources = [];
-    if (audioCtx) {
-      nextPlayTime = audioCtx.currentTime;
+    if (playbackCtx) {
+      nextPlayTime = playbackCtx.currentTime;
     }
   }
 
   function playIncomingPcmBytes(arrayBuffer) {
-    const ctx = ensureAudioContext();
+    const ctx = ensurePlaybackContext();
     const int16 = new Int16Array(arrayBuffer);
     if (int16.length === 0) return;
 
@@ -481,9 +509,9 @@
       activePlaybackSources = activePlaybackSources.filter((s) => s !== source);
       if (activePlaybackSources.length === 0) {
         if (isMicActive) {
-          setOrbState("listening", "Listening live (16kHz PCM) • Speak in Hinglish or English");
+          setOrbState("listening", "Listening live (16kHz PCM) • Tamil, English, or Hindi");
         } else {
-          setOrbState("idle", "Hands-free Hinglish & Indian English • 16kHz Gemini Live BIDI");
+          setOrbState("idle", "Tamil • Tanglish • Hindi • Hinglish • Indian English • 16kHz Gemini Live");
         }
       }
     };
@@ -492,6 +520,12 @@
   // ==========================================================================
   // WEBSOCKET CONNECTION (`/ws/{session_id}`)
   // ==========================================================================
+  function sendLanguagePreference() {
+    if (ws && ws.readyState === WebSocket.OPEN && languageSelect) {
+      ws.send(JSON.stringify({ type: "set_language", language: languageSelect.value }));
+    }
+  }
+
   function ensureWebSocket() {
     if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
       return ws;
@@ -505,6 +539,7 @@
     ws.onopen = () => {
       connectionLed.classList.add("online");
       bargeInText.textContent = "Barge-in: Ready";
+      sendLanguagePreference();
     };
 
     ws.onmessage = async (event) => {
@@ -534,7 +569,7 @@
           setTimeout(() => {
             bargeInText.textContent = "Barge-in: Ready";
             if (isMicActive) {
-              setOrbState("listening", "Listening live (16kHz PCM) • Speak in Hinglish or English");
+              setOrbState("listening", "Listening live (16kHz PCM) • Tamil, English, or Hindi");
             }
           }, 900);
           break;
@@ -555,6 +590,11 @@
         case "tool_result":
           appendToolTrace(msg.author, msg.name, msg.result, true);
           await fetchDashboard(msg.result && msg.result.customer_name);
+          break;
+
+        case "turn_complete":
+          currentPartialBubble = null;
+          currentPartialRole = null;
           break;
 
         case "session_reset":
@@ -584,14 +624,22 @@
   // ==========================================================================
   // MICROPHONE AUDIOWORKLET CAPTURE (16kHz 16-BIT PCM)
   // ==========================================================================
+  let workletLoaded = false;
+
   async function startMicrophone() {
     try {
-      const ctx = ensureAudioContext();
+      ensurePlaybackContext();
+      const ctx = ensureCaptureContext();
       ensureWebSocket();
 
-      await ctx.audioWorklet.addModule("/static/audio-processor.js");
+      if (!workletLoaded) {
+        await ctx.audioWorklet.addModule("/static/audio-processor.js");
+        workletLoaded = true;
+      }
+
       mediaStream = await navigator.mediaDevices.getUserMedia({
         audio: {
+          sampleRate: GEMINI_INPUT_SAMPLE_RATE,
           channelCount: 1,
           echoCancellation: true,
           noiseSuppression: true,
@@ -609,8 +657,8 @@
         if (data.type === "pcm_chunk" && data.buffer) {
           ws.send(data.buffer);
         } else if (data.type === "vad_speech_start") {
-          // Local barge-in: stop ongoing agent audio immediately when shopkeeper speaks
-          if (activePlaybackSources.length > 0) {
+          // Local barge-in only on clear human voice (prevents speaker echo false triggers)
+          if (activePlaybackSources.length > 0 && (data.rms || 0) > 0.045) {
             clearAudioPlaybackQueue();
             bargeInText.textContent = "Barge-in: Active ⚡";
           }
@@ -624,7 +672,7 @@
       isMicActive = true;
       connectionLed.classList.add("active");
       orbActionText.textContent = "Listening...";
-      setOrbState("listening", "Listening live (16kHz PCM) • Speak in Hinglish or English");
+      setOrbState("listening", "Listening live (16kHz PCM) • Tamil, English, or Hindi");
     } catch (err) {
       console.error("Microphone error:", err);
       appendTranscriptMessage(
@@ -659,7 +707,13 @@
     isMicActive = false;
     connectionLed.classList.remove("active");
     orbActionText.textContent = "Tap to Speak";
-    setOrbState("idle", "Hands-free Hinglish & Indian English • 16kHz Gemini Live BIDI");
+    setOrbState("idle", "Tamil • Tanglish • Hindi • Hinglish • Indian English • 16kHz Gemini Live");
+  }
+
+  if (languageSelect) {
+    languageSelect.addEventListener("change", () => {
+      sendLanguagePreference();
+    });
   }
 
   // ==========================================================================

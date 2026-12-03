@@ -340,19 +340,31 @@ async def voice_bridge_websocket(websocket: WebSocket, session_id: str) -> None:
                 event_type = payload.get("type", "")
 
                 if event_type == "speech_end":
+                    # Record timestamp for latency measurement ONLY; let Gemini Live's native
+                    # neural VAD handle utterance segmentation so mid-sentence pauses aren't chopped.
                     client_ts = payload.get("timestamp_ms")
                     latency_state["speech_end_ts"] = time.perf_counter()
                     latency_state["client_speech_end_ms"] = (
                         float(client_ts) if client_ts is not None else None
                     )
                     latency_state["awaiting_first_audio"] = 1.0
-                    if hasattr(live_request_queue, "send_activity_end"):
-                        live_request_queue.send_activity_end()
 
                 elif event_type == "speech_start":
                     latency_state["awaiting_first_audio"] = None
-                    if hasattr(live_request_queue, "send_activity_start"):
-                        live_request_queue.send_activity_start()
+
+                elif event_type == "set_language":
+                    lang_pref = str(payload.get("language", "auto")).strip()
+                    if lang_pref and lang_pref != "auto":
+                        hint_text = (
+                            f"[System preference: The shopkeeper prefers speaking in {lang_pref}. "
+                            f"Listen carefully for {lang_pref} / Indian English accents and reply concisely in {lang_pref}. "
+                            "Do not acknowledge this preference out loud.]"
+                        )
+                        content = types.Content(
+                            role="user",
+                            parts=[types.Part.from_text(text=hint_text)],
+                        )
+                        live_request_queue.send_content(content)
 
                 elif event_type == "reset_session":
                     latency_state["speech_end_ts"] = None
@@ -484,9 +496,9 @@ async def voice_bridge_websocket(websocket: WebSocket, session_id: str) -> None:
                             await websocket.send_bytes(bytes(raw_data))
                             continue
 
-                    # 3b. Text transcript part
+                    # 3b. Text transcript part (skip internal model thought traces)
                     part_text = getattr(part, "text", None)
-                    if part_text:
+                    if part_text and not getattr(part, "thought", False):
                         await websocket.send_json(
                             {
                                 "type": "transcript",
@@ -494,6 +506,7 @@ async def voice_bridge_websocket(websocket: WebSocket, session_id: str) -> None:
                                 "author": author,
                                 "text": part_text,
                                 "partial": bool(getattr(event, "partial", False)),
+                                "finished": not bool(getattr(event, "partial", False)),
                             }
                         )
 

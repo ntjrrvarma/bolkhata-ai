@@ -66,7 +66,7 @@
         </div>
 
         <p class="orb-status-caption" id="orbStatusCaption">
-          Hands-free Hinglish &amp; Indian English • 16kHz Gemini Live BIDI
+          Tamil • Tanglish • Hindi • Hinglish • Indian English • 16kHz Gemini Live
         </p>
 
         <!-- Quick Text Prompt Fallback / Demo Bar -->
@@ -74,7 +74,7 @@
           <input
             type="text"
             id="quickPromptInput"
-            placeholder='Try: "Ramesh ka khata balance kitna hai?" or speak live...'
+            placeholder='Speak or type in Tamil, Tanglish, Hindi, or English...'
             autocomplete="off"
           />
           <button type="submit" class="btn-send-text">Send</button>
@@ -84,18 +84,26 @@
       <!-- Live Scrolling Code-Switched Transcript + HITL Audit Pills -->
       <section class="transcript-section">
         <div class="transcript-header">
-          <span class="transcript-title">Live Conversation &amp; ADK Audit Trail</span>
-          <span class="hitl-guard-tag" title="Mandatory Voice Read-Back Guardrail Enabled">
-            HITL Guardrail: ON
-          </span>
+          <span class="transcript-title">Live Conversation</span>
+          <div class="transcript-controls">
+            <select id="languageSelect" class="lang-select" title="Preferred spoken language for BolKhata AI">
+              <option value="Tamil / Tanglish">Tamil / Tanglish</option>
+              <option value="Indian English">English (India)</option>
+              <option value="Hindi / Hinglish">Hindi / Hinglish</option>
+              <option value="auto">Auto-Detect</option>
+            </select>
+            <span class="hitl-guard-tag" title="Mandatory Voice Read-Back Guardrail Enabled">
+              HITL: ON
+            </span>
+          </div>
         </div>
 
         <div class="transcript-feed" id="transcriptFeed">
           <div class="transcript-empty" id="transcriptEmpty">
-            <p class="empty-headline">Namaste! BolKhata Voice Copilot is ready.</p>
+            <p class="empty-headline">Vanakkam / Namaste! BolKhata Voice Copilot is ready.</p>
             <p class="empty-hints">
-              Try saying: <em>"Ramesh ke khate mein 250 rupaye 5 kilo Atta likho"</em>,
-              <em>"Kaunsa stock kam hai?"</em>, or <em>"Suresh ko WhatsApp reminder bhejo"</em>.
+              <strong>Tamil/Tanglish:</strong> <em>"Ramesh balance evlo irukku?"</em> or <em>"Ramesh khata la ₹250 5kg Atta ezhuthu"</em><br/>
+              <strong>Hindi/Hinglish:</strong> <em>"Kaunsa stock kam hai?"</em> or <em>"Suresh ko WhatsApp reminder bhejo"</em>
             </p>
           </div>
         </div>
