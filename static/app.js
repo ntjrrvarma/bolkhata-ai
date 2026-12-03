@@ -69,6 +69,8 @@
 
   const lastSyncBadge = document.getElementById("lastSyncBadge");
   const manualRefreshBtn = document.getElementById("manualRefreshBtn");
+  const resetDemoBtn = document.getElementById("resetDemoBtn");
+  const wipeStoreBtn = document.getElementById("wipeStoreBtn");
 
   const kpiTotalCredit = document.getElementById("kpiTotalCredit");
   const kpiTxCount = document.getElementById("kpiTxCount");
@@ -804,6 +806,51 @@
   manualRefreshBtn.addEventListener("click", () => {
     fetchDashboard();
   });
+
+  if (resetDemoBtn) {
+    resetDemoBtn.addEventListener("click", async () => {
+      resetDemoBtn.disabled = true;
+      resetDemoBtn.textContent = "Restoring...";
+      try {
+        const res = await fetch("/api/demo/reset", { method: "POST" });
+        if (res.ok) {
+          previousCustomerBalances.clear();
+          const data = await res.json();
+          if (data.dashboard) renderDashboard(data.dashboard);
+          lastSyncBadge.textContent = "Demo data restored";
+        }
+      } catch (err) {
+        console.error("Failed to reset demo data:", err);
+      } finally {
+        resetDemoBtn.disabled = false;
+        resetDemoBtn.textContent = "Reset Demo";
+      }
+    });
+  }
+
+  if (wipeStoreBtn) {
+    wipeStoreBtn.addEventListener("click", async () => {
+      if (!window.confirm("Clear all customers, inventory, transactions, and reminders to start completely fresh?")) {
+        return;
+      }
+      wipeStoreBtn.disabled = true;
+      wipeStoreBtn.textContent = "Clearing...";
+      try {
+        const res = await fetch("/api/demo/wipe", { method: "POST" });
+        if (res.ok) {
+          previousCustomerBalances.clear();
+          const data = await res.json();
+          if (data.dashboard) renderDashboard(data.dashboard);
+          lastSyncBadge.textContent = "Started fresh (0 records)";
+        }
+      } catch (err) {
+        console.error("Failed to wipe store data:", err);
+      } finally {
+        wipeStoreBtn.disabled = false;
+        wipeStoreBtn.textContent = "Start Fresh";
+      }
+    });
+  }
 
   // Initial load
   fetchDashboard();

@@ -676,6 +676,36 @@ body {
   border-color: #cbd5e1;
 }
 
+.btn-demo-reset,
+.btn-demo-wipe {
+  font-size: 0.74rem;
+  font-weight: 600;
+  padding: 6px 11px;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.btn-demo-reset {
+  background: #f0fdfa;
+  border: 1px solid #99f6e4;
+  color: #0f766e;
+}
+
+.btn-demo-reset:hover {
+  background: #ccfbf1;
+}
+
+.btn-demo-wipe {
+  background: #fff1f2;
+  border: 1px solid #fecdd3;
+  color: #be123c;
+}
+
+.btn-demo-wipe:hover {
+  background: #ffe4e6;
+}
+
 /* Daily Summary KPI Row */
 .summary-grid {
   display: grid;

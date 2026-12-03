@@ -26,7 +26,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from app import config
-from app.db import get_db
+from app.db import COLLECTIONS, get_db
 from app.tools import (
     get_customer_balance,
     get_daily_summary,
@@ -34,6 +34,7 @@ from app.tools import (
     list_overdue_customers,
     mark_reminder_paid,
 )
+from scripts.seed_db import seed_database
 
 # Ensure Google GenAI environment variables are exported before ADK initializes
 os.environ.setdefault(
@@ -251,6 +252,30 @@ def mark_reminder_paid_endpoint(reminder_id: str) -> dict[str, Any]:
 def customer_balance_endpoint(customer_name: str) -> dict[str, Any]:
     """Lookup customer balance and recent transactions."""
     return get_customer_balance(customer_name)
+
+
+@app.post("/api/demo/reset")
+def reset_demo_data_endpoint() -> dict[str, Any]:
+    """Re-seed the realistic kirana store demo dataset (5 customers, 7 inventory items, 1 reminder)."""
+    seed_database()
+    return {
+        "status": "reset",
+        "message": "Demo kirana store data restored.",
+        "dashboard": _compute_dashboard_payload(),
+    }
+
+
+@app.post("/api/demo/wipe")
+def wipe_all_data_endpoint() -> dict[str, Any]:
+    """Clear all 4 collections so a judge or shopkeeper can start completely fresh from an empty store."""
+    db = get_db()
+    for col in COLLECTIONS:
+        db.reset_collection(col)
+    return {
+        "status": "wiped",
+        "message": "All store records cleared. Ready to start fresh!",
+        "dashboard": _compute_dashboard_payload(),
+    }
 
 
 # ============================================================================
