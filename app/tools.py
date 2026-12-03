@@ -112,8 +112,8 @@ def record_khata_entry(
         return {
             "status": "invalid_customer",
             "message": (
-                f"Cannot record ledger entry under generic name '{customer_name}'. "
-                "Please ask the shopkeeper for the specific customer's name."
+                f"Cannot record a customer ledger entry under generic name '{customer_name}'. "
+                "If the sender is unknown, call `log_unassigned_payment` to hold it as a floating payment until the shopkeeper confirms who paid."
             ),
         }
 
@@ -251,6 +251,158 @@ def adjust_customer_balance(
     }
 
 
+def log_unassigned_payment(
+    amount: float,
+    note: str = "Floating cash/UPI received (sender pending)",
+    confirmed_by_voice: bool = True,
+) -> dict[str, Any]:
+    """Record a received payment as a dated 'floating' (unassigned) cash-in entry until the shopkeeper confirms who paid.
+
+    This keeps the received money logged with a timestamp WITHOUT creating a fake negative customer balance.
+    Later, call `assign_floating_payment(customer_name, amount)` to apply it to the real customer's khata balance.
+
+    Args:
+        amount: Positive rupee amount received (e.g., 100.0).
+        note: Short description (e.g., "UPI ping received", "Cash counter drop").
+        confirmed_by_voice: Must be True after shopkeeper confirmation.
+
+    Returns:
+        A dict with floating payment ID, timestamp, and current total floating pool amount.
+    """
+    if not confirmed_by_voice:
+        return {
+            "status": "confirmation_required",
+            "message": f"Please confirm holding ₹{amount:.0f} ({note}) as a floating payment until you confirm who paid.",
+        }
+
+    if amount <= 0:
+        return {"status": "error", "message": "Floating payment amount must be greater than zero."}
+
+    db = get_db()
+    now = utc_now_iso()
+    tx_id = f"flt_{uuid.uuid4().hex[:8]}"
+    tx_record = {
+        "id": tx_id,
+        "customer_id": "unassigned_float",
+        "customer_name": "Floating Cash-In (Unassigned)",
+        "amount": round(float(amount), 2),
+        "tx_type": "unassigned_payment",
+        "status": "unassigned",
+        "items": note.strip() or "Floating payment received",
+        "confirmed_by_voice": True,
+        "created_at": now,
+        "assigned_to": None,
+        "assigned_at": None,
+    }
+    db.set_doc("transactions", tx_id, tx_record)
+
+    all_tx = db.list_docs("transactions")
+    floating_total = sum(
+        float(t.get("amount", 0.0))
+        for t in all_tx
+        if t.get("tx_type") == "unassigned_payment" and t.get("status") == "unassigned"
+    )
+
+    return {
+        "status": "floating_logged",
+        "payment_id": tx_id,
+        "payment": tx_record,
+        "total_floating_amount": round(floating_total, 2),
+        "message": (
+            f"Logged ₹{amount:.0f} as a dated floating payment ({tx_id}). "
+            f"Total unassigned floating pool is now ₹{floating_total:.0f}."
+        ),
+    }
+
+
+def assign_floating_payment(
+    customer_name: str,
+    amount: float = 0.0,
+    payment_id: str = "",
+) -> dict[str, Any]:
+    """Assign a previously logged floating (unassigned) payment to a real customer and deduct it from their khata balance.
+
+    Args:
+        customer_name: Real customer who made the payment (e.g., "Ramesh Kumar").
+        amount: Optional rupee amount to match a specific floating payment (if 0, assigns the most recent unassigned floating payment).
+        payment_id: Optional exact floating payment ID (e.g., "flt_1234abcd").
+
+    Returns:
+        A dict confirming the floating payment was cleared and applied to the customer's khata balance.
+    """
+    db = get_db()
+    customer = db.find_customer(customer_name)
+    if not customer:
+        return {
+            "status": "customer_not_found",
+            "message": f"No customer found matching '{customer_name}'. Please verify the customer's name.",
+        }
+
+    all_tx = db.list_docs("transactions")
+    floating = [
+        t
+        for t in all_tx
+        if t.get("tx_type") == "unassigned_payment" and t.get("status") == "unassigned"
+    ]
+    floating.sort(key=lambda x: x.get("created_at", ""), reverse=True)
+
+    target_float = None
+    if payment_id:
+        target_float = next((t for t in floating if t.get("id") == payment_id), None)
+    if target_float is None and amount > 0:
+        target_float = next(
+            (t for t in floating if abs(float(t.get("amount", 0.0)) - float(amount)) < 0.01),
+            None,
+        )
+    if target_float is None and floating:
+        target_float = floating[0]
+
+    if target_float is None:
+        return {
+            "status": "no_floating_payment",
+            "message": "There are no unassigned floating payments pending right now.",
+        }
+
+    now = utc_now_iso()
+    applied_amount = float(target_float.get("amount", 0.0))
+
+    # 1. Mark the floating payment as assigned (clears it from the floating pool cleanly!)
+    target_float["status"] = "assigned"
+    target_float["assigned_to"] = customer["name"]
+    target_float["assigned_customer_id"] = customer["id"]
+    target_float["assigned_at"] = now
+    db.set_doc("transactions", target_float["id"], target_float)
+
+    # 2. Apply payment to the real customer's khata ledger
+    ledger_res = record_khata_entry(
+        customer_name=customer["name"],
+        amount=applied_amount,
+        items=f"Assigned from floating payment ({target_float['id']})",
+        tx_type="payment",
+        confirmed_by_voice=True,
+    )
+
+    remaining_floating = sum(
+        float(t.get("amount", 0.0))
+        for t in db.list_docs("transactions")
+        if t.get("tx_type") == "unassigned_payment" and t.get("status") == "unassigned"
+    )
+
+    return {
+        "status": "assigned",
+        "payment_id": target_float["id"],
+        "customer_name": customer["name"],
+        "applied_amount": applied_amount,
+        "new_customer_balance": ledger_res.get("new_balance", 0.0),
+        "remaining_floating_amount": round(remaining_floating, 2),
+        "message": (
+            f"Assigned ₹{applied_amount:.0f} floating payment to {customer['name']}. "
+            f"{customer['name']}'s new balance is ₹{ledger_res.get('new_balance', 0.0):.0f}, "
+            f"and floating pool is now ₹{remaining_floating:.0f}."
+        ),
+    }
+
+
 def get_daily_summary() -> dict[str, Any]:
     """Calculate overall store khata ledger metrics, recent transactions, and customer balances.
 
@@ -281,6 +433,12 @@ def get_daily_summary() -> dict[str, Any]:
         for tx in transactions
         if tx.get("tx_type") == "payment"
     )
+    floating_payments = [
+        tx
+        for tx in transactions
+        if tx.get("tx_type") == "unassigned_payment" and tx.get("status") == "unassigned"
+    ]
+    total_floating = sum(float(tx.get("amount", 0.0)) for tx in floating_payments)
     total_outstanding = sum(
         max(0.0, float(c.get("balance", 0.0))) for c in customers
     )
@@ -306,6 +464,8 @@ def get_daily_summary() -> dict[str, Any]:
         "status": "ok",
         "total_credit_given": round(total_credit, 2),
         "total_payments_collected": round(total_payment, 2),
+        "total_floating_unassigned": round(total_floating, 2),
+        "floating_payments_count": len(floating_payments),
         "total_outstanding_dues": round(total_outstanding, 2),
         "transaction_count": len(transactions),
         "customer_count": len(customers),

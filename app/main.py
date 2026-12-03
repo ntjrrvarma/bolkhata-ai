@@ -197,6 +197,20 @@ def _compute_dashboard_payload() -> dict[str, Any]:
         else 0.0
     )
 
+    payments_received = [
+        tx
+        for tx in transactions
+        if tx.get("tx_type") in ("payment", "unassigned_payment")
+    ]
+    floating_items = [
+        tx
+        for tx in payments_received
+        if tx.get("tx_type") == "unassigned_payment" and tx.get("status") == "unassigned"
+    ]
+    floating_total = round(
+        sum(float(tx.get("amount", 0.0)) for tx in floating_items), 2
+    )
+
     return {
         "status": "ok",
         "store_name": config.STORE_NAME,
@@ -204,11 +218,18 @@ def _compute_dashboard_payload() -> dict[str, Any]:
         "daily_summary": {
             "total_credit_given": summary["total_credit_given"],
             "total_payments_collected": summary["total_payments_collected"],
+            "total_floating_unassigned": floating_total,
             "total_outstanding_dues": summary["total_outstanding_dues"],
             "transaction_count": summary["transaction_count"],
             "customer_count": summary["customer_count"],
             "message": summary["message"],
         },
+        "floating_pool": {
+            "total_amount": floating_total,
+            "count": len(floating_items),
+            "items": floating_items,
+        },
+        "payments_received": payments_received[:20],
         "collections_recovery": {
             "sent_count": sent_count,
             "paid_count": paid_count,

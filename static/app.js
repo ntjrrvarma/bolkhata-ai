@@ -61,6 +61,11 @@
   const transcriptFeed = document.getElementById("transcriptFeed");
   const transcriptEmpty = document.getElementById("transcriptEmpty");
   const languageSelect = document.getElementById("languageSelect");
+  const echoSafeToggle = document.getElementById("echoSafeToggle");
+
+  // Echo-Safe Mode: pauses outgoing mic audio while AI plays on speakers (+250ms tail)
+  let echoSafeMode = true;
+  let aiPlaybackEndedAt = 0;
 
   const resetSessionBtn = document.getElementById("resetSessionBtn");
   const benchmarkDisplay = document.getElementById("benchmarkDisplay");
@@ -80,6 +85,8 @@
 
   const khataCountBadge = document.getElementById("khataCountBadge");
   const khataTableBody = document.getElementById("khataTableBody");
+  const floatingPoolBadge = document.getElementById("floatingPoolBadge");
+  const paymentsLogBody = document.getElementById("paymentsLogBody");
 
   const lowStockCountBadge = document.getElementById("lowStockCountBadge");
   const lowStockList = document.getElementById("lowStockList");
@@ -97,6 +104,19 @@
   function formatRupees(amount) {
     const num = Number(amount || 0);
     return "₹" + num.toLocaleString("en-IN", { maximumFractionDigits: 0 });
+  }
+
+  function formatDateTime(isoStr) {
+    if (!isoStr) return "—";
+    const d = new Date(isoStr);
+    if (Number.isNaN(d.getTime())) return "Recent";
+    return d.toLocaleString("en-IN", {
+      day: "2-digit",
+      month: "short",
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: true,
+    });
   }
 
   function formatShortTime(isoStr) {
@@ -212,7 +232,14 @@
       highlightActiveAgent(payload.agent_name);
       return; // Top ADK Router pill already shows active sub-agent; keep chat feed clean
     } else if (
-      ["get_customer_balance", "record_khata_entry", "adjust_customer_balance", "get_daily_summary"].includes(toolName)
+      [
+        "get_customer_balance",
+        "record_khata_entry",
+        "log_unassigned_payment",
+        "assign_floating_payment",
+        "adjust_customer_balance",
+        "get_daily_summary",
+      ].includes(toolName)
     ) {
       highlightActiveAgent("khata_agent");
     } else if (["update_stock", "get_low_stock_items", "get_all_inventory"].includes(toolName)) {
@@ -228,6 +255,8 @@
     // Only display compact audit pills in the transcript for state-changing mutations (not noisy read-only calls)
     const MUTATION_TOOLS = new Set([
       "record_khata_entry",
+      "log_unassigned_payment",
+      "assign_floating_payment",
       "adjust_customer_balance",
       "update_stock",
       "send_payment_reminder",
@@ -367,7 +396,46 @@
       )
       .join("");
 
-    // 4. Collections Recovery Pilot Card
+    // 4. Dated Payments Received Log & Floating Cash-In Pool
+    const floatPool = data.floating_pool || { total_amount: 0, count: 0 };
+    if (floatingPoolBadge) {
+      floatingPoolBadge.textContent =
+        floatPool.total_amount > 0
+          ? `Floating Pool: ${formatRupees(floatPool.total_amount)} (${floatPool.count} unassigned)`
+          : "Floating Pool: ₹0";
+      floatingPoolBadge.className =
+        floatPool.total_amount > 0 ? "card-badge badge-warning" : "card-badge";
+    }
+    if (paymentsLogBody) {
+      const payments = data.payments_received || [];
+      if (payments.length === 0) {
+        paymentsLogBody.innerHTML = `<tr><td colspan="5" class="table-loading">No payments received yet.</td></tr>`;
+      } else {
+        paymentsLogBody.innerHTML = payments
+          .map((p) => {
+            const isFloating = p.tx_type === "unassigned_payment" && p.status === "unassigned";
+            const isAssigned = p.tx_type === "unassigned_payment" && p.status === "assigned";
+            let statusHtml = `<span class="reminder-status-badge status-paid">Settled</span>`;
+            if (isFloating) {
+              statusHtml = `<span class="reminder-status-badge status-floating">Floating</span>`;
+            } else if (isAssigned) {
+              statusHtml = `<span class="reminder-status-badge status-assigned">Assigned → ${escapeHtml(p.assigned_to || "")}</span>`;
+            }
+            return `
+              <tr>
+                <td>${escapeHtml(formatDateTime(p.created_at))}</td>
+                <td><strong>${escapeHtml(p.customer_name || "Customer")}</strong></td>
+                <td>${escapeHtml(p.items || "Payment received")}</td>
+                <td>${statusHtml}</td>
+                <td class="text-right"><span class="balance-badge balance-zero">${formatRupees(p.amount)}</span></td>
+              </tr>
+            `;
+          })
+          .join("");
+      }
+    }
+
+    // 5. Collections Recovery Pilot Card
     const rec = data.collections_recovery || {};
     recSentCount.textContent = rec.sent_count ?? 0;
     recPaidCount.textContent = rec.paid_count ?? 0;
@@ -511,6 +579,7 @@
     source.onended = () => {
       activePlaybackSources = activePlaybackSources.filter((s) => s !== source);
       if (activePlaybackSources.length === 0) {
+        aiPlaybackEndedAt = performance.now();
         if (isMicActive) {
           setOrbState("listening", "Listening live (16kHz PCM) • Tamil, English, or Hindi");
         } else {
@@ -658,9 +727,17 @@
         const data = event.data;
         if (!ws || ws.readyState !== WebSocket.OPEN) return;
 
+        // In Echo-Safe Speaker Mode, suppress mic frames while AI audio is playing (+250ms echo tail)
+        const isEchoGated =
+          echoSafeMode &&
+          (activePlaybackSources.length > 0 || performance.now() - aiPlaybackEndedAt < 250);
+
         if (data.type === "pcm_chunk" && data.buffer) {
-          ws.send(data.buffer);
+          if (!isEchoGated) {
+            ws.send(data.buffer);
+          }
         } else if (data.type === "vad_speech_start") {
+          if (isEchoGated) return;
           // Local barge-in only on clear human voice (prevents speaker echo false triggers)
           if (activePlaybackSources.length > 0 && (data.rms || 0) > 0.045) {
             clearAudioPlaybackQueue();
@@ -668,6 +745,7 @@
           }
           ws.send(JSON.stringify({ type: "speech_start", timestamp_ms: Date.now() }));
         } else if (data.type === "vad_speech_end") {
+          if (isEchoGated) return;
           ws.send(JSON.stringify({ type: "speech_end", timestamp_ms: Date.now() }));
         }
       };
@@ -716,7 +794,16 @@
 
   if (languageSelect) {
     languageSelect.addEventListener("change", () => {
-      sendLanguagePreference();
+      sendLanguagePreference(false);
+    });
+  }
+
+  if (echoSafeToggle) {
+    echoSafeToggle.addEventListener("click", () => {
+      echoSafeMode = !echoSafeMode;
+      echoSafeToggle.classList.toggle("active", echoSafeMode);
+      echoSafeToggle.textContent = echoSafeMode ? "Speaker Safe" : "Barge-In Mic";
+      bargeInText.textContent = echoSafeMode ? "Speaker-Safe Echo Guard" : "Barge-in: Ready";
     });
   }
 

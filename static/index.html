@@ -92,6 +92,9 @@
               <option value="Tamil / Tanglish">Tamil / Tanglish</option>
               <option value="Hindi / Hinglish">Hindi / Hinglish</option>
             </select>
+            <button type="button" id="echoSafeToggle" class="echo-toggle active" title="Pauses mic while AI speaks so laptop speaker echo never causes garbled replies. Click to enable full-duplex Barge-In for headphones.">
+              Speaker Safe
+            </button>
             <span class="hitl-guard-tag" title="Mandatory Voice Read-Back Guardrail Enabled">
               HITL: ON
             </span>
@@ -231,7 +234,39 @@
         </section>
       </div>
 
-      <!-- Row 3: Collections Recovery Pilot Card -->
+      <!-- Row 3: Dated Payments Received Log & Floating Cash-In Pool -->
+      <section class="light-card" id="paymentsLogCard">
+        <div class="card-header">
+          <div>
+            <h3 class="card-title">Payments Received Log (Dated) &amp; Floating Cash-In</h3>
+            <p class="card-caption">
+              Tracks every received payment with date/time; holds unassigned cash as a floating value until assigned to a customer
+            </p>
+          </div>
+          <span class="card-badge" id="floatingPoolBadge">Floating Pool: ₹0</span>
+        </div>
+
+        <div class="table-scroll">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Date &amp; Time</th>
+                <th>Customer / Source</th>
+                <th>Note</th>
+                <th>Status</th>
+                <th class="text-right">Amount</th>
+              </tr>
+            </thead>
+            <tbody id="paymentsLogBody">
+              <tr>
+                <td colspan="5" class="table-loading">No payments logged yet.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- Row 4: Collections Recovery Pilot Card -->
       <section class="light-card recovery-card" id="collectionsCard">
         <div class="card-header">
           <div>

@@ -1,0 +1,65 @@
+name: Auto-Deploy BolKhata AI to Google Cloud Run (asia-south1)
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+env:
+  PROJECT_ID: bolkhata-ai-live
+  SERVICE_NAME: bolkhata-ai
+  REGION: asia-south1
+  VERTEX_LOCATION: us-central1
+  GEMINI_LIVE_MODEL: gemini-live-2.5-flash-native-audio
+
+jobs:
+  test-and-deploy:
+    name: Verify Tools & Deploy to Cloud Run
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install dependencies & run automated test suites
+        run: |
+          pip install -r requirements.txt
+          python scripts/test_tools.py
+          python scripts/test_phase2_api.py
+
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.GCP_SA_KEY }}
+
+      - name: Set up Google Cloud SDK
+        uses: google-github-actions/setup-gcloud@v2
+        with:
+          project_id: ${{ env.PROJECT_ID }}
+
+      - name: Deploy to Google Cloud Run (asia-south1)
+        run: |
+          gcloud run deploy "${SERVICE_NAME}" \
+            --source . \
+            --project "${PROJECT_ID}" \
+            --region "${REGION}" \
+            --platform managed \
+            --allow-unauthenticated \
+            --min-instances 0 \
+            --max-instances 2 \
+            --memory 1Gi \
+            --timeout 900 \
+            --session-affinity \
+            --set-env-vars "GOOGLE_GENAI_USE_VERTEXAI=TRUE,GOOGLE_CLOUD_PROJECT=${PROJECT_ID},GOOGLE_CLOUD_LOCATION=${VERTEX_LOCATION},GEMINI_LIVE_MODEL=${GEMINI_LIVE_MODEL},USE_MOCK_DB=false"
+
+      - name: Print Live Cloud Run URL
+        run: |
+          URL=$(gcloud run services describe "${SERVICE_NAME}" --project "${PROJECT_ID}" --region "${REGION}" --format="value(status.url)")
+          echo "Live BolKhata AI URL: ${URL}"
