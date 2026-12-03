@@ -98,6 +98,16 @@
   const recRecoveryPct = document.getElementById("recRecoveryPct");
   const remindersList = document.getElementById("remindersList");
 
+  // Live Bill Calculator Pop-Up Elements & State
+  const billPopup = document.getElementById("billPopup");
+  const billPopupClose = document.getElementById("billPopupClose");
+  const billPopupItems = document.getElementById("billPopupItems");
+  const billPopupTotal = document.getElementById("billPopupTotal");
+  const billAssignPrompt = document.getElementById("billAssignPrompt");
+  const billCustomerChips = document.getElementById("billCustomerChips");
+  const billCashSaleBtn = document.getElementById("billCashSaleBtn");
+  let activeBillDraft = null;
+
   // ==========================================================================
   // FORMATTING HELPERS
   // ==========================================================================
@@ -233,6 +243,7 @@
       return; // Top ADK Router pill already shows active sub-agent; keep chat feed clean
     } else if (
       [
+        "calculate_bill_draft",
         "get_customer_balance",
         "record_khata_entry",
         "log_unassigned_payment",
@@ -250,6 +261,18 @@
       highlightActiveAgent("collections_agent");
     } else if (author) {
       highlightActiveAgent(author);
+    }
+
+    // Pop up the Live Voice Bill Calculator whenever calculate_bill_draft finishes
+    if (isResult && toolName === "calculate_bill_draft" && payload && payload.status === "draft_ready") {
+      showBillPopup(payload);
+    }
+
+    // Auto-close bill popup if the shopkeeper confirmed assignment by voice
+    if (isResult && toolName === "record_khata_entry" && payload && payload.status === "recorded") {
+      if (activeBillDraft) {
+        hideBillPopup();
+      }
     }
 
     // Only display compact audit pills in the transcript for state-changing mutations (not noisy read-only calls)
@@ -939,6 +962,108 @@
         wipeStoreBtn.textContent = "Start Fresh";
       }
     });
+  }
+
+  // ==========================================================================
+  // LIVE VOICE BILL CALCULATOR POP-UP CONTROLLER
+  // ==========================================================================
+  function hideBillPopup() {
+    activeBillDraft = null;
+    if (billPopup) {
+      billPopup.classList.add("hidden");
+    }
+  }
+
+  async function assignActiveBill(mode, customerName = "") {
+    if (!activeBillDraft) return;
+    try {
+      const res = await fetch("/api/bill/assign", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          mode,
+          customer_name: customerName,
+          amount: activeBillDraft.grand_total,
+          items_summary: activeBillDraft.items_summary,
+          line_items: activeBillDraft.line_items,
+        }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        appendToolTrace(
+          "khata_agent",
+          "record_khata_entry",
+          {
+            status: "recorded",
+            message: data.message,
+          },
+          true
+        );
+        if (data.dashboard) {
+          renderDashboard(data.dashboard, customerName || null);
+        } else {
+          await fetchDashboard(customerName || null);
+        }
+        hideBillPopup();
+      }
+    } catch (err) {
+      console.error("Bill assignment failed:", err);
+    }
+  }
+
+  function showBillPopup(draft) {
+    if (!billPopup || !billPopupItems || !billPopupTotal) return;
+    activeBillDraft = draft;
+
+    const rows = (draft.line_items || [])
+      .map(
+        (li) => `
+        <tr>
+          <td>
+            <strong>${escapeHtml(li.item_name)}</strong>
+            <span class="bill-stock-note">In stock: ${li.stock_available} ${escapeHtml(li.unit || "")}</span>
+          </td>
+          <td>${li.quantity} ${escapeHtml(li.unit || "")} × ₹${li.unit_price}</td>
+          <td class="text-right"><strong>${formatRupees(li.line_total)}</strong></td>
+        </tr>
+      `
+      )
+      .join("");
+
+    billPopupItems.innerHTML = rows;
+    billPopupTotal.textContent = formatRupees(draft.grand_total);
+
+    if (billAssignPrompt) {
+      billAssignPrompt.innerHTML = draft.customer_name
+        ? `Assign to <strong>${escapeHtml(draft.customer_name)}</strong> or pick another customer:`
+        : `Who should I assign this bill to? <span>(Speak customer name or tap below)</span>`;
+    }
+
+    if (billCustomerChips) {
+      const custNames = draft.available_customers || [];
+      billCustomerChips.innerHTML = custNames
+        .map(
+          (name) =>
+            `<button type="button" class="bill-customer-chip" data-customer="${escapeHtml(name)}">+ ${escapeHtml(name)}</button>`
+        )
+        .join("");
+
+      billCustomerChips.querySelectorAll(".bill-customer-chip").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const name = btn.getAttribute("data-customer");
+          if (name) assignActiveBill("credit", name);
+        });
+      });
+    }
+
+    billPopup.classList.remove("hidden");
+  }
+
+  if (billPopupClose) {
+    billPopupClose.addEventListener("click", hideBillPopup);
+  }
+  if (billCashSaleBtn) {
+    billCashSaleBtn.addEventListener("click", () => assignActiveBill("cash"));
   }
 
   // Initial load

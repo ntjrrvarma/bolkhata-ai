@@ -20,7 +20,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import Body, FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
@@ -33,6 +33,8 @@ from app.tools import (
     get_low_stock_items,
     list_overdue_customers,
     mark_reminder_paid,
+    record_khata_entry,
+    update_stock,
 )
 from scripts.seed_db import seed_database
 
@@ -273,6 +275,60 @@ def mark_reminder_paid_endpoint(reminder_id: str) -> dict[str, Any]:
 def customer_balance_endpoint(customer_name: str) -> dict[str, Any]:
     """Lookup customer balance and recent transactions."""
     return get_customer_balance(customer_name)
+
+
+@app.post("/api/bill/assign")
+def assign_bill_draft_endpoint(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
+    """Assign a calculated bill draft to a customer's khata (credit) or record a cash sale, and deduct item stock."""
+    customer_name = str(payload.get("customer_name", "")).strip()
+    amount = float(payload.get("amount", 0.0))
+    items_summary = str(payload.get("items_summary", "Counter bill items")).strip()
+    line_items = payload.get("line_items") or []
+    mode = str(payload.get("mode", "credit")).strip().lower()
+
+    if amount <= 0:
+        raise HTTPException(status_code=400, detail="Bill amount must be greater than zero.")
+
+    # Deduct stock for every matched line item
+    stock_updates: list[dict[str, Any]] = []
+    for li in line_items:
+        item_name = li.get("item_name")
+        qty = float(li.get("quantity", 0.0))
+        if item_name and qty > 0:
+            stock_updates.append(update_stock(item_name, -qty))
+
+    if mode == "cash":
+        return {
+            "status": "cash_recorded",
+            "amount": amount,
+            "items_summary": items_summary,
+            "stock_updates": stock_updates,
+            "message": f"Cash sale of ₹{amount:.0f} completed and inventory stock updated.",
+            "dashboard": _compute_dashboard_payload(),
+        }
+
+    if not customer_name:
+        raise HTTPException(status_code=400, detail="Please specify a customer_name for khata assignment.")
+
+    ledger_res = record_khata_entry(
+        customer_name=customer_name,
+        amount=amount,
+        items=items_summary,
+        tx_type="credit",
+        confirmed_by_voice=True,
+    )
+    if ledger_res.get("status") != "recorded":
+        raise HTTPException(status_code=400, detail=ledger_res.get("message", "Could not assign bill."))
+
+    return {
+        "status": "assigned",
+        "customer_name": customer_name,
+        "amount": amount,
+        "ledger": ledger_res,
+        "stock_updates": stock_updates,
+        "message": f"Assigned ₹{amount:.0f} bill to {customer_name} and updated inventory stock.",
+        "dashboard": _compute_dashboard_payload(),
+    }
 
 
 @app.post("/api/demo/reset")

@@ -6,6 +6,7 @@ Hinglish-friendly summaries so the Gemini Live voice agent can respond crisply.
 
 from __future__ import annotations
 
+import re
 import urllib.parse
 import uuid
 from typing import Any
@@ -400,6 +401,147 @@ def assign_floating_payment(
             f"{customer['name']}'s new balance is ₹{ledger_res.get('new_balance', 0.0):.0f}, "
             f"and floating pool is now ₹{remaining_floating:.0f}."
         ),
+    }
+
+
+def calculate_bill_draft(
+    items_description: str,
+    customer_name: str = "",
+) -> dict[str, Any]:
+    """Calculate an itemized kirana bill from spoken items & quantities (kg, bags, packets, pouches, liters)
+    using live store inventory prices, and trigger the live Bill Pop-Up card in the UI.
+
+    Use this tool whenever the shopkeeper lists items/weights/quantities and asks to calculate the price or bill
+    (e.g., "2 kg Basmati Rice, 1 Cooking Oil, 1 Atta"). After calling this tool, read the total out loud and ask
+    which customer to assign the bill to (if `customer_name` is empty).
+
+    Args:
+        items_description: Comma-separated or natural list of quantities and item names
+            (e.g., "2 kg Basmati Rice, 1 pouch Cooking Oil, 1 Aashirvaad Atta").
+        customer_name: Optional customer name if already mentioned; leave empty to ask the shopkeeper who to assign it to.
+
+    Returns:
+        A dict with itemized line items, unit prices, grand_total, stock availability, and available customer names.
+    """
+    db = get_db()
+    inventory = db.list_docs("inventory")
+    customers = sorted(
+        db.list_docs("customers"),
+        key=lambda c: c.get("name", ""),
+    )
+
+    # Split natural spoken phrases like "2 kg rice, 1 oil and 3 milk"
+    raw_chunks = re.split(r",|\band\b|\+|&|;", items_description, flags=re.IGNORECASE)
+    unit_words = (
+        r"(?:kgs?|kilos?|kilograms?|gms?|grams?|g|liters?|litres?|l|"
+        r"packets?|packs?|pouches?|pouch|bags?|bottles?|units?|pcs?|pieces?)"
+    )
+    qty_pattern = re.compile(
+        rf"^\s*(\d+(?:\.\d+)?)\s*(?:x\s*)?(?:({unit_words})\s+(?:of\s+)?)?(.+?)\s*$",
+        re.IGNORECASE,
+    )
+    trailing_qty_pattern = re.compile(
+        rf"^\s*(.+?)\s+(\d+(?:\.\d+)?)\s*({unit_words})?\s*$",
+        re.IGNORECASE,
+    )
+
+    def _match_inventory(query: str) -> dict[str, Any] | None:
+        direct = db.find_inventory_item(query)
+        if direct:
+            return direct
+        q_tokens = [t for t in re.findall(r"[a-z0-9]+", query.lower()) if len(t) >= 2]
+        best_item = None
+        best_score = 0
+        for inv in inventory:
+            inv_tokens = set(re.findall(r"[a-z0-9]+", inv.get("item_name", "").lower()))
+            score = sum(1 for t in q_tokens if any(t in it or it in t for it in inv_tokens))
+            if score > best_score:
+                best_score = score
+                best_item = inv
+        return best_item if best_score > 0 else None
+
+    line_items: list[dict[str, Any]] = []
+    unmatched_items: list[str] = []
+    grand_total = 0.0
+
+    for chunk in raw_chunks:
+        part = chunk.strip()
+        if not part:
+            continue
+
+        qty = 1.0
+        spoken_unit = ""
+        item_query = part
+
+        m_lead = qty_pattern.match(part)
+        m_trail = trailing_qty_pattern.match(part)
+        if m_lead:
+            qty = float(m_lead.group(1))
+            spoken_unit = (m_lead.group(2) or "").strip()
+            item_query = m_lead.group(3).strip()
+        elif m_trail:
+            item_query = m_trail.group(1).strip()
+            qty = float(m_trail.group(2))
+            spoken_unit = (m_trail.group(3) or "").strip()
+
+        # Convert grams to kg if inventory item is priced per kg
+        matched = _match_inventory(item_query)
+        if matched:
+            inv_unit = str(matched.get("unit", "units"))
+            effective_qty = qty
+            if spoken_unit.lower() in ("g", "gm", "gms", "gram", "grams") and inv_unit.lower() == "kg":
+                effective_qty = round(qty / 1000.0, 3)
+
+            unit_price = float(matched.get("price_per_unit", 0.0))
+            line_total = round(effective_qty * unit_price, 2)
+            grand_total += line_total
+            line_items.append(
+                {
+                    "item_id": matched["id"],
+                    "item_name": matched["item_name"],
+                    "quantity": effective_qty,
+                    "unit": inv_unit,
+                    "unit_price": unit_price,
+                    "line_total": line_total,
+                    "stock_available": float(matched.get("quantity", 0.0)),
+                    "matched": True,
+                }
+            )
+        else:
+            unmatched_items.append(part)
+
+    grand_total = round(grand_total, 2)
+    items_summary = ", ".join(
+        f"{li['quantity']:g} {li['unit']} {li['item_name']}" for li in line_items
+    )
+    customer_options = [c.get("name", "") for c in customers if c.get("name")]
+
+    if not line_items:
+        return {
+            "status": "no_items_matched",
+            "unmatched_items": unmatched_items,
+            "available_inventory": [i.get("item_name") for i in inventory],
+            "message": (
+                f"Could not match '{items_description}' to store inventory items. "
+                "Please confirm the item names from store stock."
+            ),
+        }
+
+    prompt_suffix = (
+        f"Should I assign this ₹{grand_total:.0f} bill to {customer_name}?"
+        if customer_name.strip()
+        else f"Total is ₹{grand_total:.0f}. Ask the shopkeeper which customer to assign this bill to (or if it is a cash sale)."
+    )
+
+    return {
+        "status": "draft_ready",
+        "customer_name": customer_name.strip(),
+        "line_items": line_items,
+        "unmatched_items": unmatched_items,
+        "grand_total": grand_total,
+        "items_summary": items_summary,
+        "available_customers": customer_options,
+        "message": f"Bill draft calculated ({len(line_items)} items): {items_summary}. {prompt_suffix}",
     }
 
 

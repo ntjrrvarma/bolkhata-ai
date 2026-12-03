@@ -19,6 +19,7 @@ from app import config
 from app.tools import (
     adjust_customer_balance,
     assign_floating_payment,
+    calculate_bill_draft,
     get_all_inventory,
     get_customer_balance,
     get_daily_summary,
@@ -45,7 +46,8 @@ Your job is to manage customer credit (udhaar / kadan), customer payments (jama 
 
 {LANGUAGE_MIRROR_RULE}
 
-ACCOUNTING & FLOATING PAYMENT RULES (CRITICAL):
+ACCOUNTING, BILL CALCULATOR & FLOATING PAYMENT RULES (CRITICAL):
+- LIVE BILL CALCULATOR: Whenever the shopkeeper recites store items & quantities/weights (e.g., "2 kg Basmati Rice, 1 pouch Cooking Oil, 1 bag Atta") and asks to calculate the price or total bill, IMMEDIATELY call `calculate_bill_draft(items_description=..., customer_name=...)`. This opens the live Bill Calculator pop-up on screen! Verbally state the itemized total clearly and ask: "Which customer should I assign this bill to, or is it a cash sale?"
 - If the shopkeeper receives cash/UPI money WITHOUT naming a specific customer (e.g., "got ₹100 payment, not sure who sent it yet"), DO NOT invent a fake customer name—use `log_unassigned_payment(amount, note)` to hold it cleanly as a dated floating value!
 - Later, when the shopkeeper confirms who sent that floating payment (e.g., "that ₹100 was from Ramesh"), call `assign_floating_payment(customer_name="Ramesh", amount=100)`. This clears the floating pool cleanly AND deducts ₹100 from Ramesh's khata balance with zero negative-balance errors!
 - Sign convention for `record_khata_entry`:
@@ -96,7 +98,7 @@ MANDATORY HUMAN-IN-THE-LOOP (HITL) FINANCIAL GUARDRAIL:
 - Wait for explicit confirmation ("yes", "confirm", "haan", "theek hai", "likh do", "aama", "sari", "pannunga", "ezhuthu") before executing `record_khata_entry`. Never write to the financial ledger without confirmation.
 
 DELEGATION & ROUTING:
-- Delegate customer balance checks, credit/payment ledger entries, and daily store summaries to `khata_agent`.
+- Delegate bill/price calculations for spoken items & kg, customer balance checks, credit/payment ledger entries, floating payments, and daily store summaries to `khata_agent`.
 - Delegate stock updates and low-stock reorder checks to `inventory_agent`.
 - Delegate overdue customer lists, WhatsApp payment reminders, and reminder settlement tracking to `collections_agent`.
 """
@@ -111,6 +113,7 @@ khata_agent = Agent(
     ),
     instruction=KHATA_AGENT_INSTRUCTION,
     tools=[
+        calculate_bill_draft,
         get_customer_balance,
         record_khata_entry,
         log_unassigned_payment,

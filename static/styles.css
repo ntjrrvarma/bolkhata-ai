@@ -1144,3 +1144,186 @@ body {
   color: #64748b;
   cursor: not-allowed;
 }
+
+/* ============================================================================
+   LIVE VOICE BILL CALCULATOR POP-UP CARD
+   ============================================================================ */
+
+.bill-popup {
+  position: fixed;
+  right: 26px;
+  bottom: 24px;
+  width: 420px;
+  max-width: calc(100vw - 32px);
+  background: #ffffff;
+  border: 2px solid var(--teal-400);
+  border-radius: 16px;
+  box-shadow: 0 22px 50px rgba(6, 11, 20, 0.28), 0 0 0 4px rgba(20, 184, 166, 0.14);
+  z-index: 999;
+  overflow: hidden;
+  transform: translateY(0);
+  opacity: 1;
+  transition: transform 0.24s ease, opacity 0.24s ease;
+}
+
+.bill-popup.hidden {
+  display: none;
+  opacity: 0;
+  transform: translateY(16px);
+}
+
+.bill-popup-header {
+  background: linear-gradient(135deg, var(--navy-900), var(--navy-800));
+  color: #ffffff;
+  padding: 13px 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.bill-popup-eyebrow {
+  display: block;
+  font-family: var(--font-mono);
+  font-size: 0.64rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--teal-300);
+}
+
+.bill-popup-title {
+  font-family: var(--font-display);
+  font-size: 0.96rem;
+  font-weight: 700;
+  margin-top: 2px;
+}
+
+.bill-popup-close {
+  background: rgba(255, 255, 255, 0.12);
+  border: none;
+  color: #e2e8f0;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  font-size: 1.15rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.bill-popup-close:hover {
+  background: rgba(255, 255, 255, 0.22);
+}
+
+.bill-popup-body {
+  padding: 14px 16px 16px;
+}
+
+.bill-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.78rem;
+}
+
+.bill-table th {
+  text-align: left;
+  font-size: 0.67rem;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  padding: 5px 4px;
+  border-bottom: 1px solid var(--card-border);
+}
+
+.bill-table td {
+  padding: 7px 4px;
+  border-bottom: 1px solid #f1f5f9;
+  color: var(--text-dark);
+}
+
+.bill-stock-note {
+  display: block;
+  font-size: 0.66rem;
+  color: var(--text-muted);
+}
+
+.bill-total-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #f0fdfa;
+  border: 1px solid #99f6e4;
+}
+
+.bill-total-row span {
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: #0f766e;
+}
+
+.bill-total-row strong {
+  font-family: var(--font-display);
+  font-size: 1.35rem;
+  font-weight: 800;
+  color: #0f172a;
+}
+
+.bill-assign-box {
+  margin-top: 12px;
+}
+
+.bill-assign-prompt {
+  font-size: 0.77rem;
+  font-weight: 700;
+  color: var(--text-dark);
+  margin-bottom: 8px;
+}
+
+.bill-assign-prompt span {
+  font-weight: 500;
+  color: var(--text-muted);
+}
+
+.bill-customer-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.bill-customer-chip {
+  background: #f8fafc;
+  border: 1px solid #cbd5e1;
+  color: #0f172a;
+  font-size: 0.73rem;
+  font-weight: 600;
+  padding: 5px 10px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.bill-customer-chip:hover {
+  background: #0d9488;
+  border-color: #0d9488;
+  color: #ffffff;
+}
+
+.bill-cash-row {
+  margin-top: 9px;
+}
+
+.btn-bill-cash {
+  width: 100%;
+  background: #ecfdf5;
+  border: 1px solid #6ee7b7;
+  color: #047857;
+  font-size: 0.75rem;
+  font-weight: 700;
+  padding: 7px 10px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.btn-bill-cash:hover {
+  background: #d1fae5;
+}

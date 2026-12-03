@@ -302,6 +302,47 @@
     </main>
   </div>
 
+  <!-- Live Voice Bill Calculator Pop-Up Card (appears automatically when items & kg are spoken) -->
+  <div class="bill-popup hidden" id="billPopup" role="dialog" aria-label="Live Voice Bill Calculator">
+    <div class="bill-popup-header">
+      <div>
+        <span class="bill-popup-eyebrow">LIVE VOICE BILL CALCULATOR</span>
+        <h4 class="bill-popup-title">Itemized Price Estimate</h4>
+      </div>
+      <button type="button" class="bill-popup-close" id="billPopupClose" aria-label="Close bill calculator">×</button>
+    </div>
+
+    <div class="bill-popup-body">
+      <table class="bill-table">
+        <thead>
+          <tr>
+            <th>Item</th>
+            <th>Qty × Rate</th>
+            <th class="text-right">Subtotal</th>
+          </tr>
+        </thead>
+        <tbody id="billPopupItems"></tbody>
+      </table>
+
+      <div class="bill-total-row">
+        <span>Estimated Grand Total</span>
+        <strong id="billPopupTotal">₹0</strong>
+      </div>
+
+      <div class="bill-assign-box" id="billAssignBox">
+        <div class="bill-assign-prompt" id="billAssignPrompt">
+          Who should I assign this bill to? <span>(Speak customer name or tap below)</span>
+        </div>
+        <div class="bill-customer-chips" id="billCustomerChips"></div>
+        <div class="bill-cash-row">
+          <button type="button" class="btn-bill-cash" id="billCashSaleBtn">
+            ✓ Cash Sale (Deduct Stock Only)
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <script src="/static/app.js"></script>
 </body>
 </html>
