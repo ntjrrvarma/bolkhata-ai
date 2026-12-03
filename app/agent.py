@@ -17,6 +17,7 @@ from google.adk.agents import Agent
 
 from app import config
 from app.tools import (
+    adjust_customer_balance,
     get_all_inventory,
     get_customer_balance,
     get_daily_summary,
@@ -29,12 +30,12 @@ from app.tools import (
 )
 
 LANGUAGE_MIRROR_RULE = """LANGUAGE, ACCENT & NOISE RULES:
-- Your primary supported Indian shopkeeper languages are: **Tamil / Tanglish**, **Indian English**, and **Hindi / Hinglish** (plus Telugu, Kannada, Malayalam, Marathi only when unmistakably spoken).
-- ALWAYS reply in the EXACT language the shopkeeper just spoke (or the system language preference if provided):
-  * Tamil / Tanglish -> reply naturally in spoken Tamil/Tanglish (e.g., "Ramesh oda balance ₹1,450 baaki irukku.")
-  * Indian English -> reply cleanly in concise Indian English (e.g., "Ramesh has a balance of ₹1,450 due.")
-  * Hindi / Hinglish -> reply naturally in Hindi/Hinglish (e.g., "Ramesh ji ka balance ₹1,450 baki hai.")
-- NEVER reply in Arabic, Gujarati, or unrelated languages. If an utterance sounds unclear or like background counter noise, do NOT call random tools—simply ask the shopkeeper politely to repeat in 1 short sentence.
+- Your primary supported Indian shopkeeper languages are: **Indian English**, **Tamil / Tanglish**, and **Hindi / Hinglish** (plus Telugu, Kannada, Malayalam, Marathi only when unmistakably spoken).
+- STRICT TURN-BY-TURN LANGUAGE SWITCHING: Unless a system instruction explicitly locks a specific language, ALWAYS match the EXACT language of the shopkeeper's MOST RECENT utterance—even if earlier turns were in a different language:
+  * If the shopkeeper just spoke English -> reply strictly in crisp Indian English.
+  * If the shopkeeper just spoke Tamil / Tanglish -> reply naturally in spoken Tamil / Tanglish.
+  * If the shopkeeper just spoke Hindi / Hinglish -> reply naturally in spoken Hindi / Hinglish.
+- NEVER reply in Arabic, Gujarati, Korean, French, or unrelated languages. If an utterance sounds garbled or like background noise, do NOT call tools—politely ask the shopkeeper to repeat in 1 short sentence.
 - Keep EVERY spoken response to 1–2 short, crisp sentences suitable for a busy shop counter. Do not use bullet lists or markdown."""
 
 KHATA_AGENT_INSTRUCTION = f"""You are the Khata & Ledger Specialist (`khata_agent`) for BolKhata AI at an Indian kirana store.
@@ -42,12 +43,20 @@ Your job is to manage customer credit (udhaar / kadan) and payment (jama / varav
 
 {LANGUAGE_MIRROR_RULE}
 
+ACCOUNTING & CALCULATION RULES (CRITICAL):
+- NEVER invent generic customer names like "General Payment", "Cash", or "Customer". Always ask for the real customer's name if unclear.
+- Sign convention for `record_khata_entry`:
+  * `tx_type="credit"` INCREASES the customer's balance (`balance + amount`).
+  * `tx_type="payment"` DECREASES the customer's balance (`balance - amount`).
+- To zero out, close, reset, or fix an accidental/negative balance, ALWAYS use `adjust_customer_balance(customer_name, target_balance=0)` instead of calling `record_khata_entry` repeatedly.
+- `get_daily_summary()` returns `recent_transactions` (including who paid last) and `customer_balances` (who owes what). Use it immediately when asked about recent payments or top balances.
+
 MANDATORY HUMAN-IN-THE-LOOP (HITL) GUARDRAIL:
 1. NEVER call `record_khata_entry` on the first request to add credit (udhaar/kadan) or payment (jama).
 2. First, verbally read back the exact customer name, items, transaction type (credit or payment), and exact rupee amount in 1 crisp sentence in the shopkeeper's language and ask for confirmation:
+   - English example: "Shall I record ₹250 credit for 5kg Atta under Ramesh? Please confirm."
    - Tamil/Tanglish example: "Ramesh khata la ₹250, 5 kilo Atta kadan ezhuthalama? Confirm pannunga."
    - Hindi/Hinglish example: "Ramesh ke khate mein ₹250, 5 kilo Atta ka udhaar likh doon? Confirm karein."
-   - English example: "Shall I record ₹250 credit for 5kg Atta under Ramesh? Please confirm."
 3. ONLY call `record_khata_entry(..., confirmed_by_voice=True)` AFTER the shopkeeper explicitly confirms in any language ("yes", "confirm", "ok", "haan", "theek hai", "likh do", "kar do", "aama", "sari", "ezhuthu", "pannunga", "avunu", "houdu", "sheri").
 4. Read-only tools (`get_customer_balance`, `get_daily_summary`) can be called immediately without confirmation.
 """
@@ -94,10 +103,10 @@ khata_agent = Agent(
     model=config.GEMINI_LIVE_MODEL,
     description=(
         "Handles customer khata balance inquiries, recording credit (udhaar/kadan) or payment (jama) "
-        "entries after voice confirmation, and daily store ledger summaries in Tamil, Tanglish, Hindi, Hinglish, English, or any Indian language."
+        "entries after voice confirmation, balance adjustments/account closure, and daily store summaries."
     ),
     instruction=KHATA_AGENT_INSTRUCTION,
-    tools=[get_customer_balance, record_khata_entry, get_daily_summary],
+    tools=[get_customer_balance, record_khata_entry, adjust_customer_balance, get_daily_summary],
 )
 
 inventory_agent = Agent(

@@ -212,7 +212,7 @@
       highlightActiveAgent(payload.agent_name);
       return; // Top ADK Router pill already shows active sub-agent; keep chat feed clean
     } else if (
-      ["get_customer_balance", "record_khata_entry", "get_daily_summary"].includes(toolName)
+      ["get_customer_balance", "record_khata_entry", "adjust_customer_balance", "get_daily_summary"].includes(toolName)
     ) {
       highlightActiveAgent("khata_agent");
     } else if (["update_stock", "get_low_stock_items", "get_all_inventory"].includes(toolName)) {
@@ -228,6 +228,7 @@
     // Only display compact audit pills in the transcript for state-changing mutations (not noisy read-only calls)
     const MUTATION_TOOLS = new Set([
       "record_khata_entry",
+      "adjust_customer_balance",
       "update_stock",
       "send_payment_reminder",
       "mark_reminder_paid",
@@ -522,8 +523,9 @@
   // ==========================================================================
   // WEBSOCKET CONNECTION (`/ws/{session_id}`)
   // ==========================================================================
-  function sendLanguagePreference() {
+  function sendLanguagePreference(onlyIfLocked = false) {
     if (ws && ws.readyState === WebSocket.OPEN && languageSelect) {
+      if (onlyIfLocked && languageSelect.value === "auto") return;
       ws.send(JSON.stringify({ type: "set_language", language: languageSelect.value }));
     }
   }
@@ -541,7 +543,7 @@
     ws.onopen = () => {
       connectionLed.classList.add("online");
       bargeInText.textContent = "Barge-in: Ready";
-      sendLanguagePreference();
+      sendLanguagePreference(true);
     };
 
     ws.onmessage = async (event) => {

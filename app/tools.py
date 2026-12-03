@@ -73,11 +73,11 @@ def record_khata_entry(
     and exact rupee amount with the user before calling this tool with `confirmed_by_voice=True`.
 
     Args:
-        customer_name: Customer's name (e.g., "Ramesh Kumar"). Creating a new customer if not found.
+        customer_name: Real customer's name (e.g., "Ramesh Kumar"). Do NOT use generic labels like "General Payment" or "Cash".
         amount: Positive rupee amount of the transaction (e.g., 450.0).
         items: Comma-separated description of items or payment note (e.g., "5kg Atta, 1L Oil").
-        tx_type: Either "credit" (udhaar added to balance) or "payment" (jama subtracted from balance).
-        confirmed_by_voice: Must be True after explicit user confirmation ("haan", "yes", "theek hai").
+        tx_type: Either "credit" (INCREASES balance: balance + amount) or "payment" (DECREASES balance: balance - amount).
+        confirmed_by_voice: Must be True after explicit user confirmation ("haan", "yes", "theek hai", "aama", "sari").
 
     Returns:
         A dict with transaction ID, previous balance, updated balance, and confirmation status.
@@ -97,26 +97,54 @@ def record_khata_entry(
             "message": "Transaction amount must be greater than zero.",
         }
 
+    cleaned_name = customer_name.strip()
+    blocked_generic_names = {
+        "general",
+        "general payment",
+        "general account",
+        "cash",
+        "unknown",
+        "customer",
+        "someone",
+        "payment",
+    }
+    if not cleaned_name or cleaned_name.lower() in blocked_generic_names:
+        return {
+            "status": "invalid_customer",
+            "message": (
+                f"Cannot record ledger entry under generic name '{customer_name}'. "
+                "Please ask the shopkeeper for the specific customer's name."
+            ),
+        }
+
     normalized_type = tx_type.strip().lower()
-    if normalized_type in ("udhaar", "debit", "due", "credit"):
+    if normalized_type in ("udhaar", "debit", "due", "credit", "kadan"):
         normalized_type = "credit"
-    elif normalized_type in ("payment", "jama", "paid", "received"):
+    elif normalized_type in ("payment", "jama", "paid", "received", "varavu"):
         normalized_type = "payment"
     else:
         return {
             "status": "error",
-            "message": f"Invalid tx_type '{tx_type}'. Use 'credit' (udhaar) or 'payment' (jama).",
+            "message": f"Invalid tx_type '{tx_type}'. Use 'credit' (increases balance) or 'payment' (decreases balance).",
         }
 
     db = get_db()
     now = utc_now_iso()
-    customer = db.find_customer(customer_name)
+    customer = db.find_customer(cleaned_name)
 
     if customer is None:
-        cust_id = normalize_key(customer_name)
+        if normalized_type == "payment":
+            return {
+                "status": "customer_not_found",
+                "message": (
+                    f"Customer '{cleaned_name}' does not exist in the ledger, so a payment cannot be applied. "
+                    "Please verify the existing customer's name first."
+                ),
+            }
+        cust_id = normalize_key(cleaned_name)
         customer = {
             "id": cust_id,
-            "name": customer_name.strip().title(),
+            "name": cleaned_name.title(),
             "phone": "+919800000000",
             "balance": 0.0,
             "language": "hinglish",
@@ -161,16 +189,86 @@ def record_khata_entry(
     }
 
 
+def adjust_customer_balance(
+    customer_name: str,
+    target_balance: float = 0.0,
+    reason: str = "Manual ledger correction",
+    confirmed_by_voice: bool = True,
+) -> dict[str, Any]:
+    """Set a customer's khata balance directly to an exact `target_balance` (e.g., 0 to clear/close an account or fix an error).
+
+    Use this tool whenever the shopkeeper asks to zero out, close, reset, or directly correct a customer's balance,
+    instead of guessing whether to add or subtract with `record_khata_entry`.
+
+    Args:
+        customer_name: Name of the existing customer whose balance should be corrected.
+        target_balance: Exact new rupee balance to set (default 0.0). Must be >= 0.
+        reason: Short explanation of the correction (e.g., "Cleared accidental entry").
+        confirmed_by_voice: Must be True after shopkeeper confirmation.
+
+    Returns:
+        A dict with previous balance, exact new balance, and confirmation status.
+    """
+    if not confirmed_by_voice:
+        return {
+            "status": "confirmation_required",
+            "message": (
+                f"Please confirm setting {customer_name}'s balance to ₹{target_balance:.0f} ({reason})."
+            ),
+        }
+
+    if target_balance < 0:
+        return {
+            "status": "error",
+            "message": "Target balance cannot be negative. Use 0 to settle/close an account.",
+        }
+
+    db = get_db()
+    customer = db.find_customer(customer_name)
+    if not customer:
+        return {
+            "status": "not_found",
+            "message": f"No customer found matching '{customer_name}'.",
+        }
+
+    now = utc_now_iso()
+    prev_bal = float(customer.get("balance", 0.0))
+    new_bal = round(float(target_balance), 2)
+    customer["balance"] = new_bal
+    customer["last_tx_at"] = now
+    db.set_doc("customers", customer["id"], customer)
+
+    return {
+        "status": "adjusted",
+        "customer_id": customer["id"],
+        "customer_name": customer["name"],
+        "previous_balance": prev_bal,
+        "new_balance": new_bal,
+        "reason": reason,
+        "message": (
+            f"Corrected {customer['name']}'s khata balance from ₹{prev_bal:.0f} to ₹{new_bal:.0f} ({reason})."
+        ),
+    }
+
+
 def get_daily_summary() -> dict[str, Any]:
-    """Calculate overall store khata ledger metrics: total credit given, payments collected, and net outstanding.
+    """Calculate overall store khata ledger metrics, recent transactions, and customer balances.
 
     Returns:
         A dict with total credit (udhaar), total payment (jama), total outstanding across all customers,
-        and recent transaction counts.
+        all customer balances, and the 5 most recent transactions (with customer names and amounts).
     """
     db = get_db()
-    transactions = db.list_docs("transactions")
-    customers = db.list_docs("customers")
+    transactions = sorted(
+        db.list_docs("transactions"),
+        key=lambda x: x.get("created_at", ""),
+        reverse=True,
+    )
+    customers = sorted(
+        db.list_docs("customers"),
+        key=lambda c: float(c.get("balance", 0.0)),
+        reverse=True,
+    )
     reminders = db.list_docs("reminders")
 
     total_credit = sum(
@@ -189,6 +287,21 @@ def get_daily_summary() -> dict[str, Any]:
     paid_reminders = [r for r in reminders if r.get("status") == "paid"]
     recovered_via_reminders = sum(float(r.get("amount", 0.0)) for r in paid_reminders)
 
+    recent_tx_brief = [
+        {
+            "customer_name": tx.get("customer_name"),
+            "amount": float(tx.get("amount", 0.0)),
+            "tx_type": tx.get("tx_type"),
+            "items": tx.get("items"),
+            "created_at": tx.get("created_at"),
+        }
+        for tx in transactions[:5]
+    ]
+    customer_balances = [
+        {"name": c.get("name"), "balance": float(c.get("balance", 0.0))}
+        for c in customers
+    ]
+
     return {
         "status": "ok",
         "total_credit_given": round(total_credit, 2),
@@ -199,6 +312,8 @@ def get_daily_summary() -> dict[str, Any]:
         "reminders_sent": len(reminders),
         "reminders_paid": len(paid_reminders),
         "recovered_via_reminders": round(recovered_via_reminders, 2),
+        "customer_balances": customer_balances,
+        "recent_transactions": recent_tx_brief,
         "message": (
             f"Total credit given: ₹{total_credit:.0f}, payments collected: ₹{total_payment:.0f}, "
             f"net outstanding dues: ₹{total_outstanding:.0f}."
@@ -265,29 +380,46 @@ def update_stock(item_name: str, delta: float) -> dict[str, Any]:
 
 
 def get_low_stock_items() -> dict[str, Any]:
-    """List all kirana inventory items whose current stock quantity is at or below their reorder level.
+    """List all kirana inventory items at or below their reorder level, including unit prices and estimated restock cost.
 
     Returns:
-        A dict with the count and list of low-stock items requiring restock.
+        A dict with low-stock items, suggested reorder quantities, unit prices, and total estimated restock budget needed.
     """
     db = get_db()
     all_items = db.list_docs("inventory")
-    low_items = [
-        item
-        for item in all_items
-        if float(item.get("quantity", 0.0)) <= float(item.get("reorder_level", 0.0))
-    ]
+    low_items: list[dict[str, Any]] = []
+    total_reorder_cost = 0.0
+
+    for item in all_items:
+        qty = float(item.get("quantity", 0.0))
+        reorder = float(item.get("reorder_level", 0.0))
+        if qty <= reorder:
+            price = float(item.get("price_per_unit", 0.0))
+            shortfall = max(1.0, round(reorder - qty, 2))
+            est_cost = round(shortfall * price, 2)
+            total_reorder_cost += est_cost
+            low_items.append(
+                {
+                    **item,
+                    "suggested_reorder_qty": shortfall,
+                    "estimated_reorder_cost": est_cost,
+                }
+            )
+
     low_items.sort(key=lambda x: float(x.get("quantity", 0.0)))
 
     names_summary = ", ".join(
-        f"{i['item_name']} ({i['quantity']:g} {i.get('unit', '')})" for i in low_items
+        f"{i['item_name']} ({i['quantity']:g} {i.get('unit', '')}, ₹{float(i.get('price_per_unit', 0)):.0f}/unit)"
+        for i in low_items
     )
     return {
         "status": "ok",
         "low_stock_count": len(low_items),
+        "total_estimated_reorder_cost": round(total_reorder_cost, 2),
         "items": low_items,
         "message": (
-            f"{len(low_items)} items are low on stock: {names_summary}."
+            f"{len(low_items)} items are low on stock: {names_summary}. "
+            f"Estimated cost to reach reorder levels: ₹{total_reorder_cost:.0f}."
             if low_items
             else "All items are stocked above their reorder threshold."
         ),

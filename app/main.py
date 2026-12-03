@@ -379,17 +379,24 @@ async def voice_bridge_websocket(websocket: WebSocket, session_id: str) -> None:
 
                 elif event_type == "set_language":
                     lang_pref = str(payload.get("language", "auto")).strip()
-                    if lang_pref and lang_pref != "auto":
+                    if lang_pref == "auto":
                         hint_text = (
-                            f"[System preference: The shopkeeper prefers speaking in {lang_pref}. "
+                            "[System instruction: Language mode is now AUTO-DETECT. "
+                            "Ignore any earlier language preference. On every turn, strictly reply in the EXACT "
+                            "language the shopkeeper just spoke (English -> English, Tamil/Tanglish -> Tamil/Tanglish, "
+                            "Hindi/Hinglish -> Hindi/Hinglish). Do not reply to this system message.]"
+                        )
+                    else:
+                        hint_text = (
+                            f"[System instruction: Language mode is now locked to {lang_pref}. "
                             f"Listen carefully for {lang_pref} / Indian English accents and reply concisely in {lang_pref}. "
-                            "Do not acknowledge this preference out loud.]"
+                            "Do not reply to this system message.]"
                         )
-                        content = types.Content(
-                            role="user",
-                            parts=[types.Part.from_text(text=hint_text)],
-                        )
-                        live_request_queue.send_content(content)
+                    content = types.Content(
+                        role="user",
+                        parts=[types.Part.from_text(text=hint_text)],
+                    )
+                    live_request_queue.send_content(content)
 
                 elif event_type == "reset_session":
                     latency_state["speech_end_ts"] = None
